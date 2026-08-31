@@ -2,7 +2,7 @@
 
 > Flash it, open the port, configure it, and push bytes over the radio — from bash, Python, or a serial terminal.
 
-<!-- meta: {"order":20,"slug":"using-the-relay","tags":["microbit","radio","relay","howto","getting-started"]} -->
+<!-- meta: {"order":20,"slug":"using-the-relay","tags":["microbit","radio","relay","howto","getting-started"],"updated":"2026-08-31"} -->
 
 # Using the Relay
 
@@ -44,12 +44,20 @@ DEVICE:RADIOBRIDGE:relay:<deviceName>:<serialNumber>
 ## 3. Command quick-start
 
 Everything below is the **command plane** — line-oriented, `\n`-terminated, valid
-only before `!GO`:
+only before `!GO`.
+
+> If you are driving a robot rather than exploring the firmware, you do not need
+> any of this: `mbrelay connect tovez` picks a relay, tunes it to wherever the
+> [Relay Server](relay-server)'s name registry says that robot is, and hands you
+> a terminal on it.
 
 ```text
 HELLO            # re-request the banner if you missed it
 ?                # read back: # channel: <ch> group: <g> mode: <m> power: <p>
 !C 5             # channel 5 (forces group 10)
+!CG 55 108       # ...or an explicit channel and group. A robot's name only
+                 # gives a DEFAULT address -- ask the relay server's registry
+                 # (`mbrelay names`) where it actually is.
 !MODE RAW250     # (default) headerless ≤250-byte framing
 !ECHO ON         # optional: make this board a transponder
 !GO              # enter the transparent data plane
