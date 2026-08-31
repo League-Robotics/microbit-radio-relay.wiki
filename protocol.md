@@ -1,10 +1,8 @@
----
-title: Protocol Reference
-blurb: The complete relay protocol — command grammar, radio framing modes, the data-plane streaming layer, and the device announcement.
-order: 30
-slug: protocol
-tags: [microbit, radio, relay, protocol, specification]
----
+# Protocol Reference
+
+> The complete relay protocol — command grammar, radio framing modes, the data-plane streaming layer, and the device announcement.
+
+<!-- meta: {"order":30,"slug":"protocol","tags":["microbit","radio","relay","protocol","specification"]} -->
 
 # micro:bit Radio Relay Protocol
 

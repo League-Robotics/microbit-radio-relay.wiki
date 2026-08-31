@@ -1,10 +1,8 @@
----
-title: Using the Relay
-blurb: Flash it, open the port, configure it, and push bytes over the radio — from bash, Python, or a serial terminal.
-order: 20
-slug: using-the-relay
-tags: [microbit, radio, relay, howto, getting-started]
----
+# Using the Relay
+
+> Flash it, open the port, configure it, and push bytes over the radio — from bash, Python, or a serial terminal.
+
+<!-- meta: {"order":20,"slug":"using-the-relay","tags":["microbit","radio","relay","howto","getting-started"]} -->
 
 # Using the Relay
 

@@ -1,10 +1,8 @@
----
-title: Relay Server
-blurb: Serve USB-attached relays over TCP, so a radio bridge is a socket away instead of a walk across the room.
-order: 40
-slug: relay-server
-tags: [microbit, radio, relay, server, network, tcp]
----
+# Relay Server
+
+> Serve USB-attached relays over TCP, so a radio bridge is a socket away instead of a walk across the room.
+
+<!-- meta: {"order":40,"slug":"relay-server","tags":["microbit","radio","relay","server","network","tcp"]} -->
 
 # Relay Server
 

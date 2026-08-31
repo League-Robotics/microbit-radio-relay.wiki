@@ -1,10 +1,8 @@
----
-title: Overview
-blurb: What the radio relay is, how it bridges serial to the nRF radio, and where to dig deeper.
-order: 10
-slug: overview
-tags: [microbit, radio, relay, firmware]
----
+# Overview
+
+> What the radio relay is, how it bridges serial to the nRF radio, and where to dig deeper.
+
+<!-- meta: {"order":10,"slug":"overview","tags":["microbit","radio","relay","firmware"]} -->
 
 # micro:bit Radio Relay
 
