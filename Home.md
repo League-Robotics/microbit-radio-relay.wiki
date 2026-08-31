@@ -12,4 +12,4 @@
 
 ---
 
-> 🔒 **Internal:** Machine names, IPs, credentials → [robot-garage.home](http://robot-garage.home/)
+> 🔒 **Internal:** Machine names, IPs, credentials → [micro:bit relay server](http://robot-garage.home/microbit-relay:start)
