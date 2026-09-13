@@ -116,12 +116,12 @@ just the servers — which ones are free, and who is holding the rest:
 
 ```
 $ mbrelay devices --remote
-HOST     NAME   STATE  ROLE         SESSION  UID
--------  -----  -----  -----------  -------  --------
-torture  gozop  busy   RADIOBRIDGE  s-804    4f02a351
-torture  getez  free   RADIOBRIDGE  -        17449eac
-torture  guvov  free   RADIOBRIDGE  -        52f41cc6
-torture  zetog  free   RADIOBRIDGE  -        f92f913d
+HOST     NAME   STATE  ROLE         FIRMWARE      SESSION  UID
+-------  -----  -----  -----------  ------------  -------  --------
+torture  gozop  busy   RADIOBRIDGE  0.20260913.2  s-804    4f02a351
+torture  getez  free   RADIOBRIDGE  0.20260913.2  -        17449eac
+torture  guvov  free   RADIOBRIDGE  0.20260913.2  -        52f41cc6
+torture  zetog  free   RADIOBRIDGE  0.20260913.2  -        f92f913d
 
 $ mbrelay devices torture       # one server, named; skips discovery
 ```
@@ -217,11 +217,32 @@ mbrelay flash --all-relays     # reflash every board
 mbrelay config show            # merged config, and where each value came from
 ```
 
-`mbrelay devices` works **without** the server running — it falls back to a
-direct USB scan, which is what you want when you are trying to work out why the
-server sees nothing. Plain `mbrelay devices` only ever looks at the machine you
-are on; for boards on a server elsewhere, use `mbrelay devices --remote` or
-`mbrelay devices <host>`.
+`mbrelay devices` works **without** the server running, which is what you want
+when you are trying to work out why the server sees nothing. It then **asks every
+board directly**, all at once: its name, role and firmware version come from the
+board itself — relays via `HELLO` and `!VER?`, robots via their own `HELLO`
+(`device NEZHA2 robot tovez …`) and `VER`. Opening a port resets the board;
+`--no-probe` lists USB only.
+
+```
+$ mbrelay devices
+NAME   STATE        ROLE         FIRMWARE       PORT                     SESSION  UID
+-----  -----------  -----------  -------------  -----------------------  -------  --------
+zapig  free         RADIOBRIDGE  <0.20260913.2  /dev/cu.usbmodem2121302  -        07d057b7
+vitut  busy         RADIOBRIDGE  -              /dev/cu.usbmodem2121202  -        8939f0a5
+tovez  busy         NEZHA2       -              /dev/cu.usbmodem2121102  -        a8fdb5e4
+  vitut: not asked: port held by another program; name and role from …/mbdeploy-registry.json
+  tovez: not asked: port held by node scripts/dev.mjs (pid 56603); name and role from …/radio-robot-lib/config/robots/devices.json
+```
+
+A board that cannot be asked is still named: a port another program holds shows
+`busy` and says which program, and its name and role come from mbdeploy's
+registry, `./config/devices.json`, or any file listed in `[devices] registries` —
+the line under the table says which. A relay whose FIRMWARE reads
+`<0.20260913.2` answered but predates `!VER?`.
+
+Plain `mbrelay devices` only ever looks at the machine you are on; for boards on a
+server elsewhere, use `mbrelay devices --remote` or `mbrelay devices <host>`.
 
 Exit codes are stable, so scripts can branch on them: `0` ok, `1` error, `2`
 usage, `3` server not running, `4` device not found, `5` no free device, `6`
@@ -235,10 +256,10 @@ try when something looks wrong.
 
 A micro:bit's five-letter name derives a `(channel, group)` all by itself (see
 the [Protocol Reference](protocol)), which is how `mbrelay connect tovez` works
-with no configuration at all. But the mapping has 3125 names and only **25 channels**,
-so 125 names share each one — `togov` and `vevov` both derive channel 37. When
-two robots collide you have to move one, and its name then no longer says where
-it is.
+with no configuration at all. But the mapping spreads 3125 names over **73
+channels**, so about 43 names share each one, and two robots on one channel
+collide on the air. When they do you have to move one, and its name then no
+longer says where it is.
 
 So the derived pair is a **default**, and the registry is what records the
 exceptions. Asking it about a name always answers:
@@ -260,8 +281,8 @@ this are usually not on the relay host — building a robot's config, or running
 a channel survey across the fleet:
 
 ```
-GET    /names            every association, and who shares a link
-GET    /names/<name>     where that robot is; creates the record on a miss
+GET    /names            every association, with conflicts and channel conflicts
+GET    /names/<name>     where that robot is, and who it clashes with; creates on a miss
 PUT    /names/<name>     {"channel": 12, "group": 4}
 DELETE /names/<name>     back to the derived address
 GET    /devices          the boards this server holds (what `devices --remote` reads)
@@ -286,23 +307,45 @@ a restart cannot quietly reinstate a stale learned value — and `mbrelay names
 set` refuses to shadow one rather than pretending to succeed. Changing a pin
 needs a daemon restart.
 
-Two robots may end up on one link. The registry **reports** that rather than
-refusing it: a survey is expected to pass through a clash halfway, and an
-operator moving robots by hand needs to see it rather than be stopped by it.
+The registry reports two kinds of clash, at two severities:
+
+| clash | what it means | severity |
+| ----- | ------------- | -------- |
+| **conflict** | two robots on one channel *and* group | **error** — each receives the other's packets and acts on its commands; move one |
+| **channel conflict** | two robots on one channel, different groups | **warning** — the group byte keeps them from hearing each other, but they share one frequency, so their transmissions collide whenever both run |
+
+The mapping never gives two names the same pair, so a conflict only ever comes
+from a move; two names that derive the same channel are a channel conflict. One
+clash is reported once — robots that share a link are not also flagged for
+sharing its channel, unless a third robot is on that channel in another group.
+
+Both show up in `mbrelay names` (a `CONFLICT` column, then one `ERROR` or
+`warning` line per clash), in `GET /names` (`conflicts` and `channel_conflicts`,
+plus `conflict` / `channel_conflict` on each robot's row), as counts in
+`GET /status`, and on the row for a single robot, so `mbrelay names set` and
+`mbrelay connect <robot>` print them as they happen.
+
+Neither is **refused**: a survey is expected to pass through a clash halfway, an
+operator moving robots by hand needs to see it rather than be stopped by it, and
+`mbrelay connect` into a clash may be exactly how it gets sorted out.
 
 > **Moving a robot is a two-sided change.** A robot derives its own address from
 > its own name at boot, so it has to be reconfigured to match (the deploy-time
 > channel and group constants in pxt-nezha-diffdrive). The registry only tells
 > the relay where to tune; it cannot move a robot.
 
-The relay firmware knows nothing about any of this — it is told a channel and a
-group with `!CG` and does as it is asked. That is deliberate: a tune-by-name
-command on the board would compute the *derived* pair and so mistune exactly the
-robots that were moved because they had a problem. It also means
-`mbrelay connect <robot>` works against **every** firmware version in the fleet,
-since `!CG` is as old as the protocol. If the registry cannot be reached at all,
-`mbrelay connect` falls back to the derived address and says so on stderr —
-never silently.
+The relay firmware cannot see the registry. Its own `!N <name>` tunes to a name's
+*derived* default (see the [Protocol Reference](protocol)), which is the wrong
+place for a robot that was moved — so `mbrelay connect <robot>` never uses it: it
+resolves the name here and tells the board a channel and a group with `!CG`. That
+also means `mbrelay connect <robot>` works against **every** firmware version in
+the fleet, since `!CG` is as old as the protocol. If the registry cannot be
+reached at all, `mbrelay connect` falls back to the derived address and says so
+on stderr — never silently.
+
+A registry saved under an older mapping is corrected on startup: rows that were
+only ever *derived* are recomputed, so a change of mapping cannot pin robots to
+their old defaults. Rows someone set explicitly are left alone.
 
 ## The radio is shared — check your channel
 
@@ -322,11 +365,11 @@ channel_collision channel=4 sessions=s-2(10.0.0.9:52344), s-5(10.0.0.14:41022)
 If you are driving a robot, check `mbrelay status` before you start and agree a
 channel with whoever else is using the pool.
 
-Two *robots* can also collide, which is a different problem: 125 names derive
-each channel, so `togov` and `vevov` both land on 37 no matter who is driving
-them. Agreeing anything cannot fix that, because the address comes from the
-name. That is what the name registry is for — move one of them and record where
-it went.
+Two *robots* can also collide, which is a different problem: about 43 names
+derive each channel, so two robots can land on one channel no matter who is
+driving them. Agreeing anything cannot fix that, because the address comes from
+the name. That is what the name registry is for — it warns about the clash, and
+you move one of them and record where it went.
 
 ## If a board stops answering
 
@@ -357,11 +400,17 @@ renumbers on every replug, and the UID does not.
 > sixteen characters. If you are matching UIDs by eye, use the middle — which is
 > what `mbrelay devices` prints.
 
-Identifying a board means opening its port and asking `HELLO`, and **opening the
-port reboots the board**. So the server caches what it learns: a board it already
-knows is never re-probed, a board someone is using is never probed at all, and a
-board with no relay firmware backs off to a five-minute retry rather than being
-rebooted every few seconds.
+Identifying a board means opening its port and asking `HELLO` — then `!VER?` on a
+relay, or `VER` on a robot — and **opening the port reboots the board**. So the
+server caches what it learns: a board it already knows is never re-probed, a
+board someone is using is never probed at all, and a board that stays silent
+backs off to a five-minute retry rather than being rebooted every few seconds. A
+cached identity from a server too old to have asked for the firmware version is
+probed once more, so FIRMWARE fills in after an upgrade.
+
+A robot plugged into a relay host answers in its own dialect
+(`device NEZHA2 robot tovez 2314287040`) and is named, with its role and firmware,
+as `foreign` — known, but never offered to a client.
 
 Only `RADIOBRIDGE` boards are offered. The older MakeCode `RADIORELAY` firmware
 announces itself too, but does not accept `!ECHO ON` or `!MODE`, so the server

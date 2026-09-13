@@ -2,7 +2,7 @@
 
 > The complete relay protocol — command grammar, radio framing modes, the data-plane streaming layer, and the device announcement.
 
-<!-- meta: {"order":30,"slug":"protocol","tags":["microbit","radio","relay","protocol","specification"],"updated":"2026-08-31"} -->
+<!-- meta: {"order":30,"slug":"protocol","tags":["microbit","radio","relay","protocol","specification"],"updated":"2026-09-13"} -->
 
 # micro:bit Radio Relay Protocol
 
@@ -135,8 +135,10 @@ is done in the data plane after `!GO`, with no prefix.
 | Command            | Description                                                          |
 | ------------------ | ------------------------------------------------------------------- |
 | `!C <ch>`          | Set channel (0–35), forces group 10. Display shows the channel glyph. |
-| `!CG <ch> <group>` | Set channel (0–83) and group (0–255). Display shows `?`.            |
+| `!CG <ch> <group>` | Set channel (0–83) and group (0–255). Display shows `?`. Persists.  |
+| `!CGT <ch> <group>`| Same, for the current boot only — not saved to flash.               |
 | `!RC <ch> <group>` | Alias of `!CG`.                                                     |
+| `!N <name>`        | Set channel and group to a micro:bit name's default (§3.7). Display shows `?`. Persists, with the name. |
 | `!P <0-7>`         | Set transmit power.                                                 |
 | `!MODE MAKECODE`   | Select 32-byte CODAL framing.                                       |
 | `!MODE RAW250`     | Select headerless ≤250-byte framing (default). `RAW251` accepted as alias. |
@@ -147,8 +149,10 @@ is done in the data plane after `!GO`, with no prefix.
 | `!HELP`            | Print protocol summary.                                            |
 | `HELLO`            | Re-request the device announcement banner.                         |
 
-Config changes (`!C`, `!CG`/`!RC`, `!P`, `!MODE`, `!FRAG`, `!ECHO`) are applied
-immediately, persisted to flash (§2.1), and echoed back as a `#` comment.
+Config changes (`!C`, `!CG`/`!RC`, `!N`, `!P`, `!MODE`, `!FRAG`, `!ECHO`) are
+applied immediately, persisted to flash (§2.1), and echoed back as a `#` comment.
+`!CGT` uses the same live retune and the same `# channel: ... group: ...` echo,
+but deliberately skips the flash write.
 
 **Debug commands** (compiled in by default; the whole facility is stripped when
 the firmware is built with `RELAY_DEBUG=0`):
@@ -166,13 +170,22 @@ lines is unaffected when debug is on.
 
 | Query     | Response (relay → host, `#`-prefixed)                   |
 | --------- | ------------------------------------------------------- |
-| `?`       | `# channel: <ch> group: <g> mode: <m> power: <p>`       |
+| `?`       | `# channel: <ch> group: <g> mode: <m> power: <p> [name: <name>] caps: CGT N` |
+| `!N?`     | `# name: <name>`, or `# name: -` when a number chose the link (§3.7) |
 | `!MODE?`  | `# mode: MAKECODE` or `# mode: RAW250`                  |
+| `!VER?`   | `# version: <release>`, e.g. `# version: 0.20260913.2`  |
 | `!DEBUG?` | `# debug: ON` or `# debug: OFF` (debug build only)      |
 
 Query support matters because the host cannot otherwise see relay state. Even
 though config persists across resets (§2.1), after opening the port the host
-should read config back rather than assume.
+should read config back rather than assume. The trailing `caps:` field is an
+extensible space-separated feature list; look for the tokens you understand
+(`CGT` for `!CGT`, `N` for `!N`) rather than exact-matching the line. The
+optional `name:` field sits before `caps:` for the same reason.
+
+`!VER?` names the release the firmware was built from — the same string as the
+`mbrelay` server of that release. Firmware older than 0.20260913.2 answers
+`# error: unknown command (try !HELP)`; treat that as "older", not as a fault.
 
 ### 3.4 Boot announcement
 
@@ -236,86 +249,97 @@ The 5×5 display reflects state:
 ### 3.7 Names and radio addresses
 
 A micro:bit's five-letter name **derives** a radio address: the CODAL friendly
-name is `NRF_FICR->DEVICEID[1]` written in base 5, so a robot computes its own
-`(channel, group)` at boot and anyone who knows the name computes the same pair
-with no coordination at all.
+name is `NRF_FICR->DEVICEID[1] mod 3125` written in base 5, so anyone who knows
+the name computes the same `(channel, group)` with no coordination at all.
 
-That pair is a **default, not an address**. The mapping has 3125 names but only
-25 channels, so 125 names share each one — `togov` and `vevov` both derive
-channel 37. When two robots collide you have to move one, and then its name no
+That pair is a **default, not an address**. The mapping spreads 3125 names over
+73 channels, so about 43 names share each one, and two robots on one channel
+collide on the air. When they do you have to move one, and then its name no
 longer says where it is. **Where a robot actually sits is the relay server's
 name registry**, described in [the server doc](relay-server); this firmware
 knows nothing about it.
 
-**There is deliberately no tune-by-name command.** An earlier version of this
-protocol had `!N <name>`, and it was removed: the board cannot see the registry,
-so `!N` would compute the derived pair and silently mistune exactly the robots
-that were moved off it — the ones with a known problem. Every link is now chosen
-by number, with `!CG <ch> <group>`:
+**`!N <name>` tunes to a name's default**, computed on the board:
 
 ```
-!CG 55 108
-# channel: 55 group: 108 mode: RAW250 power: 7
+!N tovez
+# channel: 48 group: 29 mode: RAW250 power: 7 name: tovez
+!N?
+# name: tovez
 ```
 
-You rarely type that yourself. `mbrelay connect tovez` asks the relay host's
-registry where `tovez` is, takes a relay from the pool, sends the `!CG`, enters
-the data plane and hands you a terminal on the robot — no channel, group, host
-or port. Because `!CG` is as old as this protocol, that works against **every**
-firmware version in the fleet.
+The name is trimmed and lower-cased, then must be a well-formed micro:bit name;
+anything else answers `# error: usage !N <name>` and changes nothing. Like `!CG`,
+the link is saved to flash — with its name, so it survives a reset — and the
+display shows `?`. `!N?` answers the name the link was chosen by, or `-` once
+`!C`, `!CG`, `!CGT` or a button picks a number instead (`!CGT` is transient, so
+the next reset brings the saved name back). `name:` follows `power:` on every
+config line and precedes `?`'s `caps:` list, which carries `N` when the firmware
+has this command.
 
-**The mapping** is owned by pxt-nezha-diffdrive (`docs/radio-addressing.md`,
-normative, with the machine-readable `docs/radio-address-vectors.json`). The
-server (`mbrelay.naming`) implements it to compute
-a name's default; the robot's own firmware implements it to self-address at
-boot. The server's tests mirror the vectors file and check the **entire
-3125-name space** against its published sha256 rather than a sampled table, and
-`just conformance` runs every implementation it can find — the server's Python
-and any sibling repository exposing a `tools/radio-address-dump` — reporting the
-first name on which any two disagree, so the repos are checked against *each
-other*, not only against the spec. This firmware no longer implements the
-mapping and no longer takes part.
+> **`!N` cannot see the registry.** It always goes to the name's *default*, so
+> for a robot that was moved off its default it tunes to the wrong place. To
+> reach a robot as it actually is, use `mbrelay connect tovez`: it asks the relay
+> host's registry, takes a relay from the pool, sends `!CG <ch> <group>`, enters
+> the data plane and hands you a terminal on the robot — no channel, group, host
+> or port. Because `!CG` is as old as this protocol, that works against every
+> firmware version in the fleet, including boards without `!N`.
+
+**The mapping** is specified by radio-robot-lib's
+[Radio addressing](https://github.com/League-Robotics/radio-robot-lib/wiki/radio-addressing)
+page. It is implemented here twice — the firmware's `source/relay/naming.h` for
+`!N`, and the server's `mbrelay.naming` to compute a registry default — and the
+robot's own firmware implements it too. The server's tests check the **entire
+3125-name space** against the spec's published sha256 rather than a sampled
+table, compile `naming.h` for the host and require it to match byte-for-byte, and
+`just conformance` runs every implementation it can find — this repo's two and
+any sibling repository exposing a `tools/radio-address-dump` — reporting the
+first name on which any two disagree.
 
 ```
 positions 0, 2, 4   consonant   z v g p t   = 0 1 2 3 4
 positions 1, 3      vowel       u o i e a   = 0 1 2 3 4
 
 n       = base5(name)          # name[0] is the MOST significant digit, 0–3124
-channel = 25 + 2 * (n mod 25)  # 25, 27, … 73
-group   = 1 + (n div 25)       # then: if group ≥ 10, group = group + 1 → 1–9, 11–126
+channel = 11 + (n mod 73)      # 11 … 83
+group   = 15 + (n mod 241)     # 15 … 255
 ```
 
-Every intermediate is 0–3124, so MakeCode int32, C++ `int` and Python agree
-with no shifts or negative modulo. The map is a bijection: 3125 names → 3125
-distinct pairs, 125 names per channel, 25 per group. It **never emits channels
-3, 4 or 7, nor groups 0 or 10** — channels 3/4 with group 10 are the legacy
-hand-allocated fleet, band 7 with group 0 is MakeCode's unconfigured default,
-and group 10 is this relay's `!C`/button space (§3.5). So a hand-dialled `!C`
-can never land on a derived link, and `?` on the display always means a custom
-one. `!C` cannot reach a derived link at all; only `!CG` can.
+Every intermediate is at most 100,048, so MakeCode int32, C++ `int` and Python
+agree with no unsigned types or negative modulo. 73 and 241 are coprime and
+3125 < 73 × 241, so every name gets its own pair: a **pair** is never shared, a
+**channel** is (43 names on each of channels 11–69, 42 on 70–83). It **never
+emits channels 0–10 nor groups 0–14** — the legacy hand-allocated fleet (3/4/5),
+MakeCode's unconfigured default (band 7, group 0) and this relay's `!C`/button
+group 10 (§3.5). So a hand-dialled `!C` can never land on a derived link, and
+`!C` cannot reach one at all; only `!N` and `!CG` can.
 
 Note that a registry override is free of those guarantees — it can put a robot
 anywhere `!CG` accepts, including group 10. That is the point: the reserved
-values protect the *derived* space, and an override exists precisely because the
-derived space ran out of room.
+values protect the *derived* space, and an override exists precisely because two
+robots in it collided.
 
-| name    | n    | channel | group | board                           |
-| ------- | ---- | ------- | ----- | ------------------------------- |
-| `zeguz` | 425  | 25      | 19    | robot (channel 25 is inclusive) |
-| `zetuv` | 476  | 27      | 21    | robot                           |
-| `vevov` | 1031 | 37      | 43    | robot                           |
-| `gopiv` | 1461 | 47      | 60    | bench rig                       |
-| `getez` | 1740 | 55      | 71    | relay                           |
-| `zavaz` | 545  | 65      | 23    | relay                           |
-| `tovez` | 2665 | 55      | 108   | robot                           |
+| name    | n    | channel | group | board     |
+| ------- | ---- | ------- | ----- | --------- |
+| `zeguz` | 425  | 71      | 199   | robot     |
+| `zetuv` | 476  | 49      | 250   | robot     |
+| `vevov` | 1031 | 20      | 82    | robot     |
+| `tovez` | 2665 | 48      | 29    | robot     |
+| `togov` | 2681 | 64      | 45    | robot     |
+| `vevav` | 1046 | 35      | 97    | robot     |
+| `gopiv` | 1461 | 12      | 30    | bench rig |
+| `getez` | 1740 | 72      | 68    | relay     |
+| `zavaz` | 545  | 45      | 78    | relay     |
 
 Those are the **defaults**; `mbrelay names` on the relay host is what says where
-each of them is today.
+each of them is today. No two of those robots share a channel, but `tovez` (48)
+and `zetuv` (49) are one apart: channels are 1 MHz apart and the radio's 1 Mbit
+mode is about 1 MHz wide, so adjacent channels leak a little.
 
 A relay has no address of its own — it adopts the robot's, so `getez` serving
-`tovez` tunes to 55/108 and its own pair never goes on air. Two *robots* on one
-channel (`vevov` and `togov` both derive 37) contend for airtime even though
-neither parses the other's traffic; the group is only an address filter.
+`tovez` tunes to 48/29 and its own pair never goes on air. Two *robots* on one
+channel contend for airtime even though neither parses the other's traffic; the
+group is only an address filter.
 
 > **Endianness.** Base-5 conversion naturally emits the least significant digit
 > first, but the name is big-endian. A reversed encoder still yields 3125
@@ -480,3 +504,9 @@ for worked bash and Python examples.
    (RAW250); both ends must match.
 8. **Reliability** — fire-and-forget today; the `ACK_REQ`/`ACK` responder is
    wired, the stop-and-wait sender is the next step. (§5.3)
+9. **Names and radio addresses** — *Implemented* (0.20260913.2): a name derives a
+   **default** address (`channel = 11 + n mod 73`, `group = 15 + n mod 241`),
+   and the relay server's name registry says where a robot actually is.
+   `!N <name>` / `!N?` tune to and report a name's default on the board (flash
+   record v4 holds the name); `mbrelay connect <robot>` consults the registry and
+   tunes with `!CG`. (§3.7)
