@@ -2,7 +2,7 @@
 
 > Serve USB-attached relays over TCP, so a radio bridge is a socket away instead of a walk across the room — and connect to a robot by name.
 
-<!-- meta: {"order":40,"slug":"relay-server","tags":["microbit","radio","relay","server","network","tcp"],"updated":"2026-08-31"} -->
+<!-- meta: {"order":40,"slug":"relay-server","tags":["microbit","radio","relay","server","network","tcp"],"updated":"2026-09-13"} -->
 
 # Relay Server
 
@@ -109,6 +109,28 @@ connects straight away, several and it asks which. Add `--probe` to `discover` t
 see which of them is actually answering on its port, as opposed to merely
 advertising.
 
+### Which boards?
+
+`mbrelay devices --remote` lists the **boards** on every server it finds, not
+just the servers — which ones are free, and who is holding the rest:
+
+```
+$ mbrelay devices --remote
+HOST     NAME   STATE  ROLE         SESSION  UID
+-------  -----  -----  -----------  -------  --------
+torture  gozop  busy   RADIOBRIDGE  s-804    4f02a351
+torture  getez  free   RADIOBRIDGE  -        17449eac
+torture  guvov  free   RADIOBRIDGE  -        52f41cc6
+torture  zetog  free   RADIOBRIDGE  -        f92f913d
+
+$ mbrelay devices torture       # one server, named; skips discovery
+```
+
+It reads each server's HTTP port (the same one the name registry uses, below),
+never the pool port, so looking does not take a board away from anyone. A server
+that does not answer is named on stderr and the others are still listed; one
+running an `mbrelay` older than 0.20260913.1 is named as needing an upgrade.
+
 If nothing is listed you are probably on a different network from the servers —
 discovery is link-local and does not cross a router or most VPNs. Name the
 address instead (`mbrelay connect 192.168.1.12:8760`); everything else works the
@@ -185,6 +207,7 @@ Day-to-day operation:
 
 ```bash
 mbrelay devices                # what is attached, and what state it is in
+mbrelay devices --remote       # the boards on every server on the LAN
 mbrelay status --watch         # live sessions
 mbrelay kick s-3               # boot a session off a board
 mbrelay reset <name> --force   # force one board back to factory defaults
@@ -196,7 +219,9 @@ mbrelay config show            # merged config, and where each value came from
 
 `mbrelay devices` works **without** the server running — it falls back to a
 direct USB scan, which is what you want when you are trying to work out why the
-server sees nothing.
+server sees nothing. Plain `mbrelay devices` only ever looks at the machine you
+are on; for boards on a server elsewhere, use `mbrelay devices --remote` or
+`mbrelay devices <host>`.
 
 Exit codes are stable, so scripts can branch on them: `0` ok, `1` error, `2`
 usage, `3` server not running, `4` device not found, `5` no free device, `6`
@@ -239,6 +264,7 @@ GET    /names            every association, and who shares a link
 GET    /names/<name>     where that robot is; creates the record on a miss
 PUT    /names/<name>     {"channel": 12, "group": 4}
 DELETE /names/<name>     back to the derived address
+GET    /devices          the boards this server holds (what `devices --remote` reads)
 GET    /status           version and counts
 ```
 
